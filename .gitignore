@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+*.egg-info/
+
+# Datos de proyectos (CSV con tickets reales — no subir al repo)
+proyectos/
+data/
+
+# Exports generados
+export_*.csv
+
+# Entorno
+.env
+*.env
+
+# IDE
+.vscode/
+.idea/

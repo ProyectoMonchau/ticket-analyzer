@@ -1,0 +1,1080 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Analizador de Tickets — RD Sistemas</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .chat-client  { background:#e8f4fd; border-radius:0 12px 12px 12px; }
+    .chat-agent   { background:#f0fdf4; border-radius:12px 0 12px 12px; }
+    .badge-si     { background:#dcfce7; color:#166534; }
+    .badge-no     { background:#fee2e2; color:#991b1b; }
+    .badge-null   { background:#f3f4f6; color:#6b7280; }
+    .badge-manual-si  { background:#dbeafe; color:#1e40af; }
+    .badge-manual-no  { background:#fef3c7; color:#92400e; }
+    .card-border-si   { border-left: 4px solid #22c55e; }
+    .card-border-no   { border-left: 4px solid #ef4444; }
+    .card-border-null { border-left: 4px solid #d1d5db; }
+    .tab-active   { background:#1e40af; color:white; }
+    .tab-inactive { background:#f1f5f9; color:#475569; }
+    .tab-inactive:hover { background:#e2e8f0; }
+    .conversation-box { max-height:400px; overflow-y:auto; }
+    .progress-bar-fill { transition: width 0.4s ease; }
+    [hidden] { display:none !important; }
+    details .details-open  { display: none; }
+    details .details-closed{ display: inline; }
+    details[open] .details-open  { display: inline; }
+    details[open] .details-closed{ display: none; }
+    details > summary { display: inline-flex; align-items: center; gap: 4px; }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen font-sans">
+
+<!-- ═══════════════════════════════════════════════════════ CABECERA -->
+<header class="bg-white border-b border-slate-200 shadow-sm sticky top-0 z-10">
+  <div class="max-w-6xl mx-auto px-6 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 bg-blue-700 rounded-lg flex items-center justify-center">
+        <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+        </svg>
+      </div>
+      <div>
+        <h1 class="text-sm font-bold text-slate-800">RD Sistemas · Analizador de Tickets</h1>
+        <p class="text-xs text-slate-500">Detección de tickets resolubles por chatbot</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-4">
+      <!-- Tiempo medio por ticket -->
+      <div id="avg-time-wrap" hidden class="flex items-center gap-1.5 border-r border-slate-200 pr-4">
+        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+        <span id="avg-time-label" class="text-xs text-slate-500"></span>
+      </div>
+      <!-- Indicador Ollama -->
+      <div id="ollama-status" class="flex items-center gap-1.5">
+        <div id="ollama-dot" class="w-2.5 h-2.5 rounded-full bg-slate-300"></div>
+        <span id="ollama-label" class="text-xs text-slate-400">Ollama</span>
+      </div>
+      <div id="header-session" hidden class="text-xs text-slate-400 font-mono border-l border-slate-200 pl-4"></div>
+    </div>
+  </div>
+</header>
+
+<!-- ═══════════════════════════════════════════════════════ VISTA: HOME -->
+<div id="view-home" class="max-w-5xl mx-auto px-6 py-12">
+  <div class="flex items-center justify-between mb-8">
+    <div>
+      <h2 class="text-2xl font-bold text-slate-800">Proyectos</h2>
+      <p class="text-sm text-slate-500 mt-1">Cada CSV tiene su propia carpeta con resultados persistentes</p>
+    </div>
+    <button onclick="showView('upload')"
+            class="flex items-center gap-2 bg-blue-700 text-white text-sm font-semibold px-4 py-2.5 rounded-xl hover:bg-blue-800 transition-colors">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+      </svg>
+      Nuevo CSV
+    </button>
+  </div>
+  <div id="projects-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div class="text-center text-slate-400 py-16 col-span-3">
+      <div class="w-6 h-6 border-2 border-slate-300 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
+      Cargando proyectos…
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════ VISTA: UPLOAD -->
+<div id="view-upload" class="max-w-xl mx-auto px-6 py-16">
+
+  <div class="flex items-center gap-3 mb-6">
+    <button onclick="goHome()"
+            class="text-xs text-slate-500 hover:text-slate-800 flex items-center gap-1 transition-colors">
+      ← Proyectos
+    </button>
+  </div>
+
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
+    <h2 class="text-xl font-bold text-slate-800 mb-1">Nuevo proyecto</h2>
+    <p class="text-sm text-slate-500 mb-6">Si ya existe un proyecto con el mismo nombre, cargará los resultados anteriores y solo analizará los tickets nuevos.</p>
+
+    <!-- Drop zone -->
+    <div id="drop-zone"
+         class="border-2 border-dashed border-slate-300 rounded-xl p-10 text-center cursor-pointer hover:border-blue-400 hover:bg-blue-50 transition-colors mb-5"
+         onclick="document.getElementById('csv-input').click()">
+      <svg class="w-10 h-10 mx-auto text-slate-400 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+      </svg>
+      <p class="text-sm font-medium text-slate-600" id="drop-label">Arrastra el CSV aquí o haz clic</p>
+      <p class="text-xs text-slate-400 mt-1">Columnas requeridas: ticket_id, titulo, conversacion…</p>
+      <input id="csv-input" type="file" accept=".csv" class="hidden">
+    </div>
+
+    <!-- Nombre proyecto -->
+    <div class="mb-5">
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre del proyecto <span class="font-normal text-slate-400">(opcional, por defecto usa el nombre del archivo)</span></label>
+      <input id="project-name" type="text" placeholder="ej: tickets_empresa_2024"
+             class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
+    </div>
+
+    <!-- Modelo -->
+    <div class="mb-5">
+      <label class="block text-xs font-semibold text-slate-600 mb-1">Modelo Ollama</label>
+      <select id="model-select" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
+        <option value="llama3">llama3 (cargando lista…)</option>
+      </select>
+    </div>
+
+    <div id="upload-error" hidden class="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700"></div>
+
+    <button id="btn-analizar"
+            onclick="startUpload()"
+            disabled
+            class="w-full py-2.5 px-4 bg-blue-700 text-white text-sm font-semibold rounded-xl hover:bg-blue-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+      Analizar tickets
+    </button>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════ VISTA: RESULTADOS -->
+<div id="view-results" hidden class="max-w-6xl mx-auto px-6 py-8">
+
+  <!-- Banner de progreso (visible solo mientras procesa) -->
+  <div id="progress-banner" hidden class="bg-white border border-blue-200 rounded-2xl shadow-sm p-5 mb-6">
+    <div class="flex items-center justify-between mb-4">
+      <div class="flex items-center gap-3">
+        <div class="relative w-9 h-9 shrink-0">
+          <svg class="w-9 h-9 animate-spin text-blue-600" viewBox="0 0 36 36" fill="none">
+            <circle cx="18" cy="18" r="14" stroke="currentColor" stroke-width="3" stroke-opacity="0.15"/>
+            <path d="M18 4 A14 14 0 0 1 32 18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <p class="text-sm font-bold text-slate-800">Ollama analizando tickets</p>
+          <p class="text-xs text-slate-500 mt-0.5" id="progress-label">Iniciando…</p>
+          <p id="progress-cached" hidden class="text-xs text-green-600 font-medium mt-0.5"></p>
+        </div>
+      </div>
+      <div class="text-right">
+        <p id="progress-pct" class="text-3xl font-black text-blue-600 leading-none">0%</p>
+        <p id="progress-text" class="text-xs text-slate-400 mt-1">0 / 0 tickets</p>
+      </div>
+    </div>
+    <div class="bg-slate-100 rounded-full h-3 overflow-hidden">
+      <div id="progress-bar" class="progress-bar-fill h-3 rounded-full"
+           style="width:0%; background: linear-gradient(90deg,#3b82f6,#6366f1)"></div>
+    </div>
+  </div>
+
+  <!-- Stats -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+      <p class="text-xs text-slate-500 mb-1">Total analizados</p>
+      <p id="stat-total" class="text-2xl font-bold text-slate-800">—</p>
+    </div>
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+      <p class="text-xs text-slate-500 mb-1">Chatbot puede resolver</p>
+      <p id="stat-si" class="text-2xl font-bold text-green-600">—</p>
+    </div>
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+      <p class="text-xs text-slate-500 mb-1">Requiere agente</p>
+      <p id="stat-no" class="text-2xl font-bold text-red-500">—</p>
+    </div>
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+      <p class="text-xs text-slate-500 mb-1">Revisados manualmente</p>
+      <p id="stat-manual" class="text-2xl font-bold text-blue-600">—</p>
+    </div>
+  </div>
+
+  <!-- Barras de progreso estáticas -->
+  <div class="bg-white border border-slate-200 rounded-xl shadow-sm p-4 mb-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div>
+      <div class="flex justify-between text-xs font-medium text-slate-600 mb-1.5">
+        <span>Conversaciones separadas</span>
+        <span id="split-text" class="text-purple-600 font-semibold">0 / 0</span>
+      </div>
+      <div class="bg-slate-100 rounded-full h-2.5 overflow-hidden">
+        <div id="split-bar" class="progress-bar-fill h-2.5 rounded-full"
+             style="width:0%; background: linear-gradient(90deg,#8b5cf6,#6366f1)"></div>
+      </div>
+    </div>
+    <div>
+      <div class="flex justify-between text-xs font-medium text-slate-600 mb-1.5">
+        <span>Tickets analizados</span>
+        <span id="analyze-text" class="text-blue-600 font-semibold">0 / 0</span>
+      </div>
+      <div class="bg-slate-100 rounded-full h-2.5 overflow-hidden">
+        <div id="analyze-bar" class="progress-bar-fill h-2.5 rounded-full"
+             style="width:0%; background: linear-gradient(90deg,#3b82f6,#06b6d4)"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Barra de acciones -->
+  <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <!-- Tabs de filtro -->
+    <div class="flex gap-1 flex-wrap">
+      <button class="tab tab-active text-xs font-semibold px-4 py-2 rounded-lg transition-colors" data-filter="all" onclick="setFilter('all', this)">Todos</button>
+      <button class="tab tab-inactive text-xs font-semibold px-4 py-2 rounded-lg transition-colors" data-filter="si"  onclick="setFilter('si', this)">✅ Chatbot resuelve</button>
+      <button class="tab tab-inactive text-xs font-semibold px-4 py-2 rounded-lg transition-colors" data-filter="no"  onclick="setFilter('no', this)">🔧 Requiere agente</button>
+      <button class="tab tab-inactive text-xs font-semibold px-4 py-2 rounded-lg transition-colors" data-filter="manual" onclick="setFilter('manual', this)">✏️ Marcados a mano</button>
+      <button class="tab tab-inactive text-xs font-semibold px-4 py-2 rounded-lg transition-colors" data-filter="null" onclick="setFilter('null', this)">❓ Sin analizar</button>
+    </div>
+    <!-- Botones descarga + nueva carga -->
+    <div class="flex gap-2">
+      <button onclick="goHome()"
+              class="text-xs px-3 py-2 border border-slate-300 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors">
+        ← Proyectos
+      </button>
+      <button onclick="window.location='/api/export/modelo/'+sessionId"
+              class="text-xs px-3 py-2 bg-slate-800 text-white rounded-lg hover:bg-slate-700 transition-colors font-semibold"
+              title="Exporta todos los análisis automáticos de Ollama">
+        ⬇ Resultados modelo
+      </button>
+      <button onclick="exportManual()"
+              class="text-xs px-3 py-2 bg-purple-700 text-white rounded-lg hover:bg-purple-800 transition-colors font-semibold"
+              title="Exporta solo los tickets revisados manualmente (para entrenar el modelo)">
+        ✏ Revisiones manuales
+      </button>
+    </div>
+  </div>
+
+  <!-- Filtros de etiquetas -->
+  <div id="label-filters-wrap" class="mb-3 space-y-2"></div>
+
+  <!-- Buscador -->
+  <div class="mb-4">
+    <input id="search-input" type="text" placeholder="Buscar por título, producto, componente, razón…"
+           class="w-full border border-slate-300 rounded-lg px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+           oninput="renderCards()">
+  </div>
+
+  <!-- Lista de tickets -->
+  <div id="cards-container" class="space-y-3"></div>
+
+  <!-- Paginación -->
+  <div id="pagination" class="flex justify-center gap-2 mt-6 flex-wrap"></div>
+</div>
+
+
+<!-- ═══════════════════════════════════════════════════════ JAVASCRIPT -->
+<script>
+// ── Estado global ─────────────────────────────────────────────────────────────
+let sessionId       = null;
+let allResults      = [];
+let activeFilter    = 'all';
+let pollInterval    = null;
+let currentPage     = 1;
+let loadedCount     = 0;
+let isProcessing    = false;
+const PAGE_SIZE     = 30;
+const expandedConvs  = new Set();   // ticket_ids con conversacion expandida
+const labelFilters   = {};          // { campo: Set(valores activos) }
+const commentTimers  = {};          // debounce por ticket_id
+
+// ── Vistas ────────────────────────────────────────────────────────────────────
+function showView(name) {
+  ['home','upload','results'].forEach(v =>
+    document.getElementById('view-'+v).hidden = (v !== name));
+  if (name === 'home') {
+    history.replaceState(null, '', '/');  // quita ?session= de la URL
+  }
+}
+
+function goHome() {
+  showView('home');
+  loadProjects(false);  // recargar la lista de proyectos
+}
+
+// ── Indicador de estado Ollama ────────────────────────────────────────────────
+async function checkOllama() {
+  const dot   = document.getElementById('ollama-dot');
+  const label = document.getElementById('ollama-label');
+  try {
+    const res    = await fetch('/api/models');
+    const models = await res.json();
+    if (Array.isArray(models) && models.length > 0) {
+      if (isProcessing) {
+        // Girando mientras procesa
+        dot.outerHTML = `<div id="ollama-dot" class="w-3 h-3 border-2 border-green-500 border-t-transparent rounded-full animate-spin"></div>`;
+        label.textContent = 'Ollama procesando';
+        label.className   = 'text-xs text-green-600 font-medium';
+      } else {
+        // Punto verde sólido cuando listo
+        dot.outerHTML = `<div id="ollama-dot" class="w-2.5 h-2.5 rounded-full bg-green-500"></div>`;
+        label.textContent = 'Ollama activo';
+        label.className   = 'text-xs text-green-600';
+      }
+    } else {
+      throw new Error('sin modelos');
+    }
+  } catch {
+    dot.outerHTML = `<div id="ollama-dot" class="w-2.5 h-2.5 rounded-full bg-red-500"></div>`;
+    label.innerHTML = '✕ Ollama no disponible';
+    label.className = 'text-xs text-red-500 font-medium';
+  }
+}
+
+// ── Inicio ────────────────────────────────────────────────────────────────────
+(async function init() {
+  // Cargar modelos disponibles y comprobar Ollama
+  try {
+    const res    = await fetch('/api/models');
+    const models = await res.json();
+    if (models.length) {
+      const sel = document.getElementById('model-select');
+      sel.innerHTML = models.map(m => `<option value="${m}">${m}</option>`).join('');
+    }
+  } catch {}
+  await checkOllama();
+  setInterval(checkOllama, 15000);   // re-chequear cada 15 s
+  // Mostrar home con proyectos (o abrir sesión si viene por URL con ?session=)
+  await loadProjects(true);
+})();
+
+// ── Upload ────────────────────────────────────────────────────────────────────
+const csvInput = document.getElementById('csv-input');
+const dropZone = document.getElementById('drop-zone');
+
+csvInput.addEventListener('change', () => {
+  if (csvInput.files[0]) {
+    document.getElementById('drop-label').textContent = '📄 ' + csvInput.files[0].name;
+    document.getElementById('btn-analizar').disabled = false;
+  }
+});
+
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('border-blue-400','bg-blue-50'); });
+dropZone.addEventListener('dragleave', ()  => dropZone.classList.remove('border-blue-400','bg-blue-50'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('border-blue-400','bg-blue-50');
+  const file = e.dataTransfer.files[0];
+  if (file) {
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    csvInput.files = dt.files;
+    document.getElementById('drop-label').textContent = '📄 ' + file.name;
+    document.getElementById('btn-analizar').disabled = false;
+  }
+});
+
+// ── Proyectos ─────────────────────────────────────────────────────────────────
+async function loadProjects(checkUrl = true) {
+  // Si hay ?session= en la URL (carga inicial), abrir ese proyecto directamente
+  if (checkUrl) {
+    const params = new URLSearchParams(location.search);
+    const sid    = params.get('session');
+    if (sid) { await openProject(sid); return; }
+  }
+
+  try {
+    const res      = await fetch('/api/projects');
+    const projects = await res.json();
+    const grid     = document.getElementById('projects-grid');
+
+    if (!projects.length) {
+      showView('home');
+      grid.innerHTML = `
+        <div class="col-span-3 bg-white border border-slate-200 rounded-2xl p-10 text-center shadow-sm">
+          <svg class="w-14 h-14 text-slate-300 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+              d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/>
+          </svg>
+          <p class="text-slate-700 font-semibold text-lg mb-1">No hay proyectos todavía</p>
+          <p class="text-slate-400 text-sm mb-8">Sube un CSV nuevo o importa una carpeta de proyecto ya existente.</p>
+
+          <div class="flex flex-col sm:flex-row gap-4 justify-center items-stretch max-w-lg mx-auto">
+            <button onclick="showView('upload')"
+                    class="flex-1 flex items-center justify-center gap-2 bg-blue-700 text-white text-sm font-semibold px-5 py-3 rounded-xl hover:bg-blue-800 transition-colors">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
+              </svg>
+              Subir nuevo CSV
+            </button>
+
+            <button onclick="document.getElementById('import-panel').hidden=false;this.hidden=true"
+                    class="flex-1 flex items-center justify-center gap-2 bg-slate-100 text-slate-700 text-sm font-semibold px-5 py-3 rounded-xl hover:bg-slate-200 transition-colors">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/>
+              </svg>
+              Importar carpeta existente
+            </button>
+          </div>
+
+          <div id="import-panel" hidden class="mt-6 max-w-lg mx-auto text-left">
+            <label class="block text-sm font-medium text-slate-700 mb-1">Ruta de la carpeta del proyecto</label>
+            <p class="text-xs text-slate-400 mb-2">
+              La carpeta debe contener al menos un <code class="bg-slate-100 px-1 rounded">main.csv</code>.
+              Ejemplo: <code class="bg-slate-100 px-1 rounded">C:\\Users\\tu_usuario\\PROYECTO\\ticket_analyzer\\proyectos\\mi_proyecto</code>
+            </p>
+            <div class="flex gap-2">
+              <input id="import-path" type="text" placeholder="C:\\ruta\\a\\la\\carpeta"
+                     class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+              <button onclick="importFolder()"
+                      class="bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap">
+                Importar
+              </button>
+            </div>
+            <p id="import-error" class="text-red-600 text-xs mt-2 hidden"></p>
+          </div>
+        </div>`;
+      return;
+    }
+
+    showView('home');
+    grid.innerHTML = projects.map(p => {
+      const pct     = p.total ? Math.round(p.done / p.total * 100) : 0;
+      const pending = p.pending > 0 ? `<span class="text-orange-500 font-semibold">${p.pending} pendientes</span>` : '<span class="text-green-600 font-semibold">Completo</span>';
+      const created = p.created ? new Date(p.created).toLocaleDateString('es-ES') : '';
+      return `
+      <div class="bg-white border border-slate-200 rounded-xl shadow-sm p-5 hover:shadow-md transition-shadow cursor-pointer"
+           onclick="openProject('${p.name}')">
+        <div class="flex items-start justify-between mb-3">
+          <h3 class="font-bold text-slate-800 text-sm leading-tight break-all">${esc(p.name)}</h3>
+          <span class="text-xs text-slate-400 ml-2 shrink-0">${created}</span>
+        </div>
+        <div class="flex items-center gap-1 mb-3">
+          <div class="flex-1 bg-slate-100 rounded-full h-1.5 overflow-hidden">
+            <div class="bg-blue-600 h-1.5 rounded-full" style="width:${pct}%"></div>
+          </div>
+          <span class="text-xs text-slate-500 ml-2">${pct}%</span>
+        </div>
+        <div class="flex items-center justify-between text-xs text-slate-500">
+          <span>${p.done.toLocaleString()} / ${(p.total||'?').toLocaleString()} tickets · ${p.model}</span>
+          ${pending}
+        </div>
+      </div>`;
+    }).join('');
+  } catch (e) {
+    showView('upload');
+  }
+}
+
+async function importFolder() {
+  const path  = document.getElementById('import-path').value.trim();
+  const errEl = document.getElementById('import-error');
+  errEl.classList.add('hidden');
+  if (!path) { errEl.textContent = 'Introduce una ruta.'; errEl.classList.remove('hidden'); return; }
+  try {
+    const res  = await fetch('/api/project/import', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({path}),
+    });
+    const data = await res.json();
+    if (data.error) { errEl.textContent = data.error; errEl.classList.remove('hidden'); return; }
+    await openProject(data.name);
+  } catch(e) {
+    errEl.textContent = 'Error de red: ' + e.message;
+    errEl.classList.remove('hidden');
+  }
+}
+
+async function openProject(name) {
+  try {
+    const res  = await fetch('/api/project/open', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({name}),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      alert('Error del servidor: ' + res.status + '\n' + txt.slice(0, 200));
+      return;
+    }
+    const data = await res.json();
+    if (data.error) { alert(data.error); return; }
+
+    sessionId = name;
+    document.getElementById('header-session').textContent = name;
+    document.getElementById('header-session').hidden = false;
+    history.replaceState(null, '', '?session=' + name);
+    initResultsView();
+
+    // Cargar resultados ya procesados
+    try {
+      await loadResults();
+    } catch (e) {
+      console.error('loadResults error:', e);
+    }
+
+    // Si quedan tickets por procesar, arrancar el polling
+    if (data.pending > 0) {
+      isProcessing = true;
+      document.getElementById('progress-banner').hidden = false;
+      startPolling();
+    }
+  } catch (e) {
+    alert('Error abriendo proyecto: ' + e);
+  }
+}
+
+async function exportManual() {
+  const res = await fetch('/api/export/manual/' + sessionId);
+  if (!res.ok) {
+    const d = await res.json().catch(() => ({}));
+    alert(d.error || 'Error al exportar');
+    return;
+  }
+  const blob = await res.blob();
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url; a.download = 'revisiones_manuales.csv'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function startUpload() {
+  const errBox = document.getElementById('upload-error');
+  errBox.hidden = true;
+  const file  = csvInput.files[0];
+  const model = document.getElementById('model-select').value;
+  if (!file) return;
+
+  const projName = document.getElementById('project-name').value.trim();
+  const form = new FormData();
+  form.append('csv',   file);
+  form.append('model', model);
+  if (projName) form.append('name', projName);
+
+  try {
+    const res  = await fetch('/api/upload', { method:'POST', body: form });
+    const data = await res.json();
+    if (data.error) { errBox.textContent = data.error; errBox.hidden = false; return; }
+    sessionId = data.session_id;
+    document.getElementById('header-session').textContent = sessionId;
+    document.getElementById('header-session').hidden = false;
+    history.replaceState(null, '', '?session=' + sessionId);
+    initResultsView();
+    // Mostrar cuántos venían de BD
+    if (data.already_analyzed > 0) {
+      const el = document.getElementById('progress-cached');
+      el.textContent = data.already_analyzed + ' cargados de BD';
+      el.hidden = false;
+      if (data.new_to_analyze === 0) {
+        document.getElementById('progress-label').textContent = 'Todo cargado desde BD';
+      }
+    }
+    startPolling();
+  } catch (e) {
+    errBox.textContent = 'Error al conectar con el servidor: ' + e;
+    errBox.hidden = false;
+  }
+}
+
+function initResultsView() {
+  allResults   = [];
+  loadedCount  = 0;
+  isProcessing = true;
+  currentPage  = 1;
+  document.getElementById('progress-banner').hidden = false;
+  // exportación via botones globales /api/export/modelo y /api/export/manual
+  showView('results');
+}
+
+// ── Polling incremental ───────────────────────────────────────────────────────
+function startPolling() {
+  _pollStartTime  = Date.now();
+  _pollStartCount = loadedCount;
+  pollInterval = setInterval(async () => {
+    try {
+      // 1. Estado general (progreso)
+      const sRes = await fetch('/api/status/' + sessionId);
+      const sData = await sRes.json();
+      updateProgressBar(sData);
+
+      // 2. Nuevos resultados desde el último que cargamos
+      if (sData.done > loadedCount) {
+        const rRes  = await fetch('/api/results/' + sessionId + '?from=' + loadedCount);
+        const batch = await rRes.json();
+        if (batch.length) {
+          allResults = allResults.concat(batch);
+          loadedCount = allResults.length;
+          updateStats();
+          renderCards();
+          // Tiempo medio en tiempo real: elapsed / tickets procesados desde que arrancó el polling
+          if (_pollStartTime && loadedCount > _pollStartCount) {
+            const elapsedSec = (Date.now() - _pollStartTime) / 1000;
+            updateAvgTime(elapsedSec / (loadedCount - _pollStartCount));
+          }
+        }
+      }
+
+      // 3. Fin del procesamiento
+      if (sData.status === 'done') {
+        clearInterval(pollInterval);
+        isProcessing = false;
+        document.getElementById('progress-banner').hidden = true;
+        updateStats();
+        renderCards();
+        checkOllama();   // volver a estado "activo" (deja de girar)
+      }
+    } catch {}
+  }, 1500);
+}
+
+function updateProgressBar(data) {
+  const total      = data.total      || 1;
+  const done       = data.done       || 0;
+  const split_done = data.split_done || 0;
+  const pSplit     = Math.round(split_done / total * 100);
+  const pDone      = Math.round(done       / total * 100);
+
+  // Barras estáticas encima de filtros
+  document.getElementById('split-bar').style.width    = pSplit + '%';
+  document.getElementById('split-text').textContent   = split_done.toLocaleString() + ' / ' + total.toLocaleString();
+  document.getElementById('analyze-bar').style.width  = pDone + '%';
+  document.getElementById('analyze-text').textContent = done.toLocaleString() + ' / ' + total.toLocaleString();
+  // Banner de progreso: barra principal + % grande
+  document.getElementById('progress-bar').style.width = pSplit + '%';
+  document.getElementById('progress-pct').textContent = pSplit + '%';
+  document.getElementById('progress-text').textContent = done.toLocaleString() + ' / ' + total.toLocaleString() + ' tickets';
+
+  // Etiqueta con el último ticket procesado
+  if (data.latest) {
+    const t = data.latest;
+    const titulo = t.titulo || ('Ticket #' + t.ticket_id);
+    document.getElementById('progress-label').textContent =
+      'Procesando: ' + titulo.slice(0, 60) + (titulo.length > 60 ? '…' : '');
+  }
+
+  // Actualizar indicador Ollama — girando mientras procesa
+  const dot   = document.getElementById('ollama-dot');
+  const lbl   = document.getElementById('ollama-label');
+  if (dot && lbl) {
+    dot.outerHTML = `<div id="ollama-dot" class="w-3 h-3 border-2 border-green-500 border-t-transparent rounded-full animate-spin"></div>`;
+    lbl.textContent = 'Ollama procesando';
+    lbl.className   = 'text-xs text-green-600 font-medium';
+  }
+}
+
+// ── Cargar resultados completos (al restaurar sesión ya terminada) ─────────────
+async function loadResults() {
+  const res = await fetch('/api/results/' + sessionId);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  allResults  = await res.json();
+  loadedCount = allResults.length;
+  updateStats();
+  currentPage = 1;
+  renderCards();
+  // Tiempo medio calculado de los timestamps guardados (proyectos ya completados)
+  calcAvgFromResults(allResults);
+  // Solo marcamos como terminado si no hay procesamiento en curso
+  if (!isProcessing) {
+    document.getElementById('progress-banner').hidden = true;
+    updateProgressBar({ total: allResults.length, done: allResults.length, split_done: allResults.length });
+  }
+  showView('results');
+}
+
+// ── Stats ─────────────────────────────────────────────────────────────────────
+function updateStats() {
+  const total  = allResults.length;
+  const si     = allResults.filter(r => r.chatbot_resoluble === true).length;
+  const no     = allResults.filter(r => r.chatbot_resoluble === false).length;
+  const manual = allResults.filter(r => r.marcado_manual !== null && r.marcado_manual !== undefined).length;
+  document.getElementById('stat-total').textContent  = total;
+  document.getElementById('stat-si').textContent     = si + ' (' + pct(si, total) + '%)';
+  document.getElementById('stat-no').textContent     = no + ' (' + pct(no, total) + '%)';
+  document.getElementById('stat-manual').textContent = manual;
+  buildLabelFilters();
+}
+
+function pct(a, b) { return b ? Math.round(a / b * 100) : 0; }
+
+// ── Tiempo medio por ticket ────────────────────────────────────────────────────
+let _pollStartTime  = null;
+let _pollStartCount = 0;
+
+function _fmtSeconds(s) {
+  if (s < 60)  return Math.round(s) + 's / ticket';
+  if (s < 3600) return Math.round(s / 60) + 'min / ticket';
+  return (s / 3600).toFixed(1) + 'h / ticket';
+}
+
+function updateAvgTime(secsPerTicket) {
+  if (!secsPerTicket || secsPerTicket <= 0 || !isFinite(secsPerTicket)) return;
+  const wrap  = document.getElementById('avg-time-wrap');
+  const label = document.getElementById('avg-time-label');
+  wrap.hidden  = false;
+  label.textContent = '~' + _fmtSeconds(secsPerTicket);
+}
+
+/** Calcula el tiempo medio a partir de los fecha_analisis de los resultados ya cargados. */
+function calcAvgFromResults(results) {
+  const dates = results
+    .map(r => r.fecha_analisis ? new Date(r.fecha_analisis).getTime() : null)
+    .filter(Boolean)
+    .sort((a, b) => a - b);
+  if (dates.length < 2) return;
+  const spanMs = dates[dates.length - 1] - dates[0];
+  updateAvgTime(spanMs / 1000 / (dates.length - 1));
+}
+
+// ── Filtros ───────────────────────────────────────────────────────────────────
+function setFilter(filter, btn) {
+  activeFilter = filter;
+  currentPage  = 1;
+  document.querySelectorAll('.tab').forEach(t => {
+    t.className = t.className.replace('tab-active','tab-inactive');
+  });
+  btn.className = btn.className.replace('tab-inactive','tab-active');
+  renderCards();
+}
+
+function filteredResults() {
+  const q = (document.getElementById('search-input').value || '').toLowerCase();
+  return allResults.filter(r => {
+    // Filtro de tabs
+    const matchFilter =
+      activeFilter === 'all'    ? true :
+      activeFilter === 'si'     ? r.chatbot_resoluble === true :
+      activeFilter === 'no'     ? r.chatbot_resoluble === false :
+      activeFilter === 'manual' ? (r.marcado_manual !== null && r.marcado_manual !== undefined) :
+      activeFilter === 'null'   ? r.chatbot_resoluble === null : true;
+    if (!matchFilter) return false;
+
+    // Filtros de etiquetas (AND entre campos, OR dentro de cada campo)
+    for (const [campo, vals] of Object.entries(labelFilters)) {
+      if (!vals || vals.size === 0) continue;
+      const rv = String(r[campo] || '').trim();
+      if (!vals.has(rv)) return false;
+    }
+
+    // Búsqueda texto
+    if (!q) return true;
+    const hay = [r.titulo, r.producto, r.componente, r.tipo_incidencia, r.razon_analisis, r.comentario, String(r.ticket_id)]
+      .join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+// ── Filtros de etiquetas ──────────────────────────────────────────────────────
+const LABEL_FIELDS = [
+  { key: 'producto',        label: 'Producto' },
+  { key: 'tipo_incidencia', label: 'Tipo' },
+  { key: 'prioridad',       label: 'Prioridad' },
+  { key: 'estado',          label: 'Estado' },
+];
+
+function buildLabelFilters() {
+  const wrap = document.getElementById('label-filters-wrap');
+  if (!wrap || !allResults.length) return;
+
+  wrap.innerHTML = LABEL_FIELDS.map(({ key, label }) => {
+    const vals = [...new Set(allResults.map(r => String(r[key] || '').trim()).filter(Boolean))].sort();
+    if (vals.length <= 1) return '';
+    if (!labelFilters[key]) labelFilters[key] = new Set();
+    const pills = vals.map(v => {
+      const active = labelFilters[key].has(v);
+      return `<button onclick="toggleLabelFilter('${key}','${esc(v)}')"
+        class="text-xs px-2.5 py-1 rounded-full border transition-colors ${active
+          ? 'bg-blue-700 text-white border-blue-700'
+          : 'bg-white text-slate-600 border-slate-300 hover:border-blue-400 hover:text-blue-600'}"
+      >${esc(v)}</button>`;
+    }).join('');
+    return `<div class="flex flex-wrap items-center gap-1.5">
+      <span class="text-xs font-semibold text-slate-500 w-16 shrink-0">${label}</span>
+      ${pills}
+    </div>`;
+  }).join('');
+}
+
+function toggleLabelFilter(campo, valor) {
+  if (!labelFilters[campo]) labelFilters[campo] = new Set();
+  if (labelFilters[campo].has(valor)) labelFilters[campo].delete(valor);
+  else labelFilters[campo].add(valor);
+  currentPage = 1;
+  buildLabelFilters();
+  renderCards();
+}
+
+// ── Comentarios ───────────────────────────────────────────────────────────────
+function saveComment(ticketId, text) {
+  // Actualizar en memoria
+  const r = allResults.find(x => String(x.ticket_id) === String(ticketId));
+  if (r) r.comentario = text;
+  // Debounce → guardar en servidor
+  clearTimeout(commentTimers[ticketId]);
+  commentTimers[ticketId] = setTimeout(async () => {
+    try {
+      await fetch('/api/comment/' + sessionId + '/' + ticketId, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ comentario: text }),
+      });
+    } catch {}
+  }, 700);
+}
+
+// ── Renderizado de tarjetas ───────────────────────────────────────────────────
+function renderCards() {
+  const results  = filteredResults();
+  const total    = results.length;
+  const pages    = Math.ceil(total / PAGE_SIZE);
+  if (currentPage > pages && pages > 0) currentPage = pages;
+  const start    = (currentPage - 1) * PAGE_SIZE;
+  const pageData = results.slice(start, start + PAGE_SIZE);
+
+  const container = document.getElementById('cards-container');
+  container.innerHTML = pageData.length === 0
+    ? '<p class="text-center text-slate-400 py-12">No hay tickets que coincidan con el filtro.</p>'
+    : pageData.map(r => cardHTML(r)).join('');
+
+  renderPagination(pages);
+}
+
+function cardHTML(r) {
+  const resoluble = r.chatbot_resoluble;
+  const manual    = r.marcado_manual;
+  const border    = resoluble === true ? 'card-border-si' : resoluble === false ? 'card-border-no' : 'card-border-null';
+  const tid       = String(r.ticket_id);
+
+  const verdictBadge = manual !== null && manual !== undefined
+    ? (manual === true
+        ? `<span class="badge-manual-si text-xs px-2 py-0.5 rounded-full font-semibold">Marcado: Si resoluble</span>`
+        : `<span class="badge-manual-no text-xs px-2 py-0.5 rounded-full font-semibold">Marcado: No resoluble</span>`)
+    : (resoluble === true
+        ? `<span class="badge-si text-xs px-2 py-0.5 rounded-full font-semibold">Chatbot puede resolver</span>`
+        : resoluble === false
+        ? `<span class="badge-no text-xs px-2 py-0.5 rounded-full font-semibold">Requiere agente</span>`
+        : `<span class="badge-null text-xs px-2 py-0.5 rounded-full font-semibold">Sin analizar</span>`);
+
+  const confianzaColor = r.confianza_analisis === 'alta' ? 'text-green-600' : r.confianza_analisis === 'media' ? 'text-yellow-600' : 'text-slate-400';
+  const confianzaLabel = r.confianza_analisis ? `<span class="${confianzaColor} text-xs ml-2">· confianza ${r.confianza_analisis}</span>` : '';
+
+  // Conversación
+  const msgs      = parseMessages(r.conversacion, r.cliente, r.agente_asignado);
+  const convOpen  = expandedConvs.has(tid);
+  const preview   = msgs.slice(0, 2);
+  const rest      = msgs.slice(2);
+
+  const previewHTML = preview.map(m => inlineBubble(m, r.cliente, r.agente_asignado)).join('');
+  const restHTML    = rest.map(m => inlineBubble(m, r.cliente, r.agente_asignado)).join('');
+
+  const convSection = msgs.length === 0
+    ? '<p class="text-xs text-slate-300 mt-3">Sin conversacion registrada</p>'
+    : `<div class="mt-3 space-y-1.5">
+        ${previewHTML}
+        ${rest.length > 0 ? `
+          <details ${convOpen ? 'open' : ''} ontoggle="convToggled(this,'${esc(tid)}')"
+            class="mt-1">
+            <summary class="text-xs text-blue-600 hover:text-blue-800 font-medium cursor-pointer list-none">
+              <span class="details-closed">&#9660; Ver ${rest.length} mensaje${rest.length > 1 ? 's' : ''} mas</span>
+              <span class="details-open">&#9650; Ocultar</span>
+            </summary>
+            <div class="space-y-1.5 mt-1.5">${restHTML}</div>
+          </details>` : ''}
+      </div>`;
+
+  return `
+  <div class="bg-white rounded-xl border border-slate-200 shadow-sm ${border} p-5" id="card-${esc(tid)}">
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <div class="flex flex-wrap gap-1.5 items-center">
+        <span class="text-xs font-mono text-slate-400">#${esc(tid)}</span>
+        ${r.producto     ? `<span class="bg-blue-50 text-blue-700 text-xs px-2 py-0.5 rounded-full font-medium">${esc(r.producto)}</span>` : ''}
+        ${r.componente   ? `<span class="bg-purple-50 text-purple-700 text-xs px-2 py-0.5 rounded-full">${esc(r.componente)}</span>` : ''}
+        ${r.tipo_incidencia ? `<span class="bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded-full">${esc(r.tipo_incidencia)}</span>` : ''}
+        ${r.prioridad    ? `<span class="bg-amber-50 text-amber-700 text-xs px-2 py-0.5 rounded-full">${esc(r.prioridad)}</span>` : ''}
+        ${r.estado       ? `<span class="bg-teal-50 text-teal-700 text-xs px-2 py-0.5 rounded-full">${esc(r.estado)}</span>` : ''}
+      </div>
+      <div class="flex gap-1.5 text-xs text-slate-400">
+        ${r.fecha_apertura ? `<span>${esc(String(r.fecha_apertura).slice(0,10))}</span>` : ''}
+        ${r.fecha_apertura && r.fecha_cierre ? '→' : ''}
+        ${r.fecha_cierre   ? `<span>${esc(String(r.fecha_cierre).slice(0,10))}</span>` : ''}
+      </div>
+    </div>
+
+    <h3 class="font-semibold text-slate-800 mt-2 mb-1">${esc(r.titulo || '')}</h3>
+
+    ${r.cliente || r.agente_asignado ? `
+    <p class="text-xs text-slate-400 mb-2">
+      ${r.cliente ? `👤 ${esc(r.cliente)}` : ''}
+      ${r.cliente && r.agente_asignado ? ' · ' : ''}
+      ${r.agente_asignado ? `🎧 ${esc(r.agente_asignado)}` : ''}
+      ${r.departamento ? ` · 🏢 ${esc(r.departamento)}` : ''}
+    </p>` : ''}
+
+    <div class="flex flex-wrap items-center gap-2 mb-1">
+      ${verdictBadge}${confianzaLabel}
+      ${r.razon_analisis ? `
+      <details class="inline">
+        <summary class="text-xs text-slate-400 hover:text-slate-600 cursor-pointer list-none">&#8230; ver razon</summary>
+        <p class="text-xs text-slate-500 leading-relaxed mt-1 mb-1 ml-1 border-l-2 border-slate-200 pl-2">${esc(r.razon_analisis)}</p>
+      </details>` : ''}
+    </div>
+
+    ${convSection}
+
+    <div class="flex flex-wrap gap-1 mt-3 pt-3 border-t border-slate-100">
+      <button onclick="mark('${esc(tid)}', true)"
+        class="${manual === true ? 'bg-blue-600 text-white' : 'bg-white text-blue-600 border border-blue-300'} text-xs px-2.5 py-1.5 rounded-lg hover:bg-blue-600 hover:text-white transition-colors font-medium">
+        Si resoluble</button>
+      <button onclick="mark('${esc(tid)}', false)"
+        class="${manual === false ? 'bg-orange-500 text-white' : 'bg-white text-orange-500 border border-orange-300'} text-xs px-2.5 py-1.5 rounded-lg hover:bg-orange-500 hover:text-white transition-colors font-medium">
+        No resoluble</button>
+      ${manual !== null && manual !== undefined ? `
+      <button onclick="mark('${esc(tid)}', null)"
+        class="bg-white text-slate-500 border border-slate-300 text-xs px-2.5 py-1.5 rounded-lg hover:bg-slate-100 transition-colors">
+        Quitar marca</button>` : ''}
+    </div>
+
+    <!-- Comentario consultor -->
+    <details class="mt-2" ${r.comentario ? 'open' : ''}>
+      <summary class="text-xs text-slate-400 cursor-pointer hover:text-slate-600 select-none list-none flex items-center gap-1">
+        <span class="details-closed">✏ ${r.comentario ? 'Ver comentario' : 'Añadir comentario'}</span>
+        <span class="details-open">✏ Comentario</span>
+      </summary>
+      <textarea
+        class="w-full mt-2 text-xs border border-slate-200 rounded-lg p-2 resize-none focus:outline-none focus:ring-1 focus:ring-blue-300 text-slate-700 placeholder-slate-300"
+        rows="2"
+        placeholder="¿La IA ha acertado? ¿Por qué? Añade contexto para mejorar el modelo…"
+        oninput="saveComment('${esc(tid)}', this.value)"
+      >${esc(r.comentario || '')}</textarea>
+    </details>
+  </div>`;
+}
+
+// ── Paginación ────────────────────────────────────────────────────────────────
+function renderPagination(pages) {
+  const pg = document.getElementById('pagination');
+  if (pages <= 1) { pg.innerHTML = ''; return; }
+  let html = '';
+  for (let i = 1; i <= pages; i++) {
+    const active = i === currentPage ? 'bg-blue-700 text-white' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50';
+    html += `<button onclick="goPage(${i})" class="${active} text-xs px-3 py-1.5 rounded-lg transition-colors">${i}</button>`;
+  }
+  pg.innerHTML = html;
+}
+
+function goPage(p) { currentPage = p; renderCards(); window.scrollTo({top:0,behavior:'smooth'}); }
+
+// ── Marcado manual ────────────────────────────────────────────────────────────
+async function mark(ticketId, value) {
+  await fetch('/api/mark/' + sessionId + '/' + ticketId, {
+    method:  'POST',
+    headers: {'Content-Type':'application/json'},
+    body:    JSON.stringify({value}),
+  });
+  const idx = allResults.findIndex(r => String(r.ticket_id) === ticketId);
+  if (idx !== -1) allResults[idx].marcado_manual = value;
+  updateStats();
+  renderCards();
+}
+
+// ── Parser de conversación ────────────────────────────────────────────────────
+// ── Clasificación de rol ──────────────────────────────────────────────────────
+function classifyRole(roleStr, speakerName, cliente, agente) {
+  const r  = (roleStr    || '').toLowerCase();
+  const sp = (speakerName|| '').toLowerCase();
+  if (r.includes('client'))                               return 'cliente';
+  if (r.includes('agente') || r.includes('soporte') || r.includes('support') || r.includes('agent')) return 'agente';
+  if (r.includes('consul') || r.includes('otro') || r.includes('other') || r.includes('externo'))    return 'consultor';
+  // Intentar por nombre si no hay rol explícito
+  const clKey = (cliente || '').toLowerCase().slice(0, 6);
+  const agKey = (agente  || '').toLowerCase().slice(0, 6);
+  if (clKey && sp.includes(clKey)) return 'cliente';
+  if (agKey && sp.includes(agKey)) return 'agente';
+  return 'desconocido';
+}
+
+// ── Parser de conversación ────────────────────────────────────────────────────
+function parseMessages(text, cliente, agente) {
+  if (!text || String(text).trim() === '' || text === 'None' || text === 'null') return [];
+  let str = String(text).trim();
+
+  const parts = [];
+
+  // Formato [NOMBRE - ROL]: mensaje  (con o sin salto de línea entre mensajes)
+  const bracketRe = /\[([^\]-]+?)\s*-\s*([^\]]+?)\]\s*:?\s*/g;
+  let bMatch, bLast = 0, bPrev = null;
+  while ((bMatch = bracketRe.exec(str)) !== null) {
+    if (bPrev) {
+      bPrev.text = str.slice(bLast, bMatch.index).trim();
+      parts.push(bPrev);
+    }
+    bPrev  = { speaker: bMatch[1].trim(), role: classifyRole(bMatch[2], bMatch[1], cliente, agente), text: '' };
+    bLast  = bMatch.index + bMatch[0].length;
+  }
+  if (bPrev) { bPrev.text = str.slice(bLast).trim(); parts.push(bPrev); }
+
+  if (parts.length > 0) return parts.filter(p => p.text.trim().length > 0);
+
+  // Formato NOMBRE: mensaje  (por líneas)
+  const lines = str.split(/\r?\n/);
+  let curSpeaker = null, curRole = 'desconocido', curLines = [];
+  for (const line of lines) {
+    const m = line.match(/^([^\n:]{2,50}):\s*(.*)/);
+    if (m) {
+      if (curSpeaker !== null) parts.push({ speaker: curSpeaker, role: curRole, text: curLines.join(' ').trim() });
+      curSpeaker = m[1].trim();
+      curRole    = classifyRole('', curSpeaker, cliente, agente);
+      curLines   = [m[2].trim()];
+    } else if (curSpeaker) {
+      curLines.push(line.trim());
+    } else if (line.trim()) {
+      parts.push({ speaker: '', role: 'desconocido', text: line.trim() });
+    }
+  }
+  if (curSpeaker !== null) parts.push({ speaker: curSpeaker, role: curRole, text: curLines.join(' ').trim() });
+
+  if (parts.length === 0) parts.push({ speaker: '', role: 'desconocido', text: str });
+  return parts.filter(p => p.text.trim().length > 0);
+}
+
+function inlineBubble(msg, cliente, agente) {
+  const role    = msg.role || classifyRole('', msg.speaker, cliente, agente);
+  const isAg    = role === 'agente';
+  const isCons  = role === 'consultor';
+  const align   = isAg ? 'justify-end' : isCons ? 'justify-center' : 'justify-start';
+  const bubble  = isAg   ? 'bg-green-50 border-green-200'
+                : isCons ? 'bg-purple-50 border-purple-200'
+                :           'bg-slate-50 border-slate-200';
+  const nameC   = isAg   ? 'text-green-700'
+                : isCons ? 'text-purple-700'
+                :           'text-blue-700';
+  const preview = msg.text.length > 220 ? msg.text.slice(0, 220) + '\u2026' : msg.text;
+  return `
+  <div class="flex ${align}">
+    <div class="${bubble} border rounded-lg px-3 py-2 max-w-[90%]">
+      ${msg.speaker ? `<span class="text-xs font-semibold ${nameC} mr-1">${esc(msg.speaker)}${isCons ? ' (Consultor)' : ''}:</span>` : ''}
+      <span class="text-xs text-slate-700">${esc(preview)}</span>
+    </div>
+  </div>`;
+}
+
+// ── Estado de conversaciones abiertas (persiste entre re-renders) ─────────────
+function convToggled(el, tid) {
+  if (el.open) expandedConvs.add(tid); else expandedConvs.delete(tid);
+}
+
+// ── Utilidades ────────────────────────────────────────────────────────────────
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+// ── Restaurar sesión desde URL ────────────────────────────────────────────────
+(async function restoreSession() {
+  const params = new URLSearchParams(location.search);
+  const sid    = params.get('session');
+  if (!sid) return;
+  sessionId = sid;
+  document.getElementById('header-session').textContent = 'Sesion: ' + sid;
+  document.getElementById('header-session').hidden = false;
+
+  const res  = await fetch('/api/status/' + sid);
+  const data = await res.json();
+  if (data.error) return;
+
+  if (data.status === 'done') {
+    await loadResults();
+  } else {
+    initResultsView();
+    startPolling();
+  }
+})();
+</script>
+</body>
+</html>

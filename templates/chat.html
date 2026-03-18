@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ticket #{{ ticket.ticket_id }} — {{ ticket.titulo }}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #e5ddd5; }
+    .bubble-client     { background: #ffffff; border-radius: 0 12px 12px 12px; }
+    .bubble-agent      { background: #dcf8c6; border-radius: 12px 0 12px 12px; }
+    .bubble-consultant { background: #ede9fe; border-radius: 12px; border: 1px solid #c4b5fd; }
+    .bubble-unknown    { background: #f0f0f0; border-radius: 12px; }
+    .chat-bg { background-image: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23b2a99a' fill-opacity='0.08'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E"); }
+  </style>
+</head>
+<body class="h-screen flex flex-col">
+
+<!-- Cabecera fija estilo WhatsApp -->
+<div class="bg-teal-700 text-white px-4 py-3 shadow-md flex-shrink-0">
+  <div class="max-w-2xl mx-auto">
+    <div class="flex flex-wrap items-center gap-2 mb-1">
+      <span class="text-xs font-mono opacity-75">#{{ ticket.ticket_id }}</span>
+      {% if ticket.producto %}
+        <span class="bg-white/20 text-xs px-2 py-0.5 rounded-full">{{ ticket.producto }}</span>
+      {% endif %}
+      {% if ticket.componente %}
+        <span class="bg-white/20 text-xs px-2 py-0.5 rounded-full">{{ ticket.componente }}</span>
+      {% endif %}
+      {% if ticket.tipo_incidencia %}
+        <span class="bg-white/20 text-xs px-2 py-0.5 rounded-full">{{ ticket.tipo_incidencia }}</span>
+      {% endif %}
+      {% if ticket.estado %}
+        <span class="bg-white/20 text-xs px-2 py-0.5 rounded-full">{{ ticket.estado }}</span>
+      {% endif %}
+    </div>
+    <h1 class="font-semibold text-sm leading-tight">{{ ticket.titulo }}</h1>
+    <div class="flex flex-wrap gap-3 mt-1 text-xs opacity-80">
+      {% if ticket.cliente %}
+        <span>👤 {{ ticket.cliente }}</span>
+      {% endif %}
+      {% if ticket.agente_asignado %}
+        <span>🎧 {{ ticket.agente_asignado }}</span>
+      {% endif %}
+      {% if ticket.departamento %}
+        <span>🏢 {{ ticket.departamento }}</span>
+      {% endif %}
+      {% if ticket.fecha_apertura %}
+        <span>📅 {{ ticket.fecha_apertura | string | truncate(10, killwords=True, end='') }}</span>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Veredicto Ollama -->
+<div id="verdict-bar" class="flex-shrink-0 px-4 py-2 text-xs font-medium text-center shadow-sm"></div>
+
+<!-- Área de chat -->
+<div class="flex-1 overflow-y-auto chat-bg px-4 py-4" id="chat-area">
+  <div class="max-w-2xl mx-auto space-y-2" id="messages"></div>
+</div>
+
+<script>
+const ticket = {{ ticket_json | safe }};
+
+// ── Veredicto ─────────────────────────────────────────────────────────────────
+(function renderVerdict() {
+  const bar = document.getElementById('verdict-bar');
+  const r   = ticket.chatbot_resoluble;
+  const m   = ticket.marcado_manual;
+  const conf = ticket.confianza_analisis || '';
+  const razon = ticket.razon_analisis || '';
+
+  if (m !== null && m !== undefined) {
+    bar.className = 'flex-shrink-0 px-4 py-2 text-xs font-medium text-center shadow-sm ' +
+      (m === true ? 'bg-blue-100 text-blue-800' : 'bg-yellow-100 text-yellow-800');
+    bar.textContent = (m === true ? '✏️ Marcado manualmente: chatbot podría resolverlo' :
+                                    '✏️ Marcado manualmente: requiere agente humano');
+  } else if (r === true) {
+    bar.className = 'flex-shrink-0 px-4 py-2 text-xs font-medium text-center shadow-sm bg-green-100 text-green-800';
+    bar.textContent = '✅ Ollama: chatbot podría resolverlo · confianza ' + conf + (razon ? ' · ' + razon : '');
+  } else if (r === false) {
+    bar.className = 'flex-shrink-0 px-4 py-2 text-xs font-medium text-center shadow-sm bg-red-100 text-red-800';
+    bar.textContent = '🔧 Ollama: requiere agente humano · confianza ' + conf + (razon ? ' · ' + razon : '');
+  } else {
+    bar.className = 'flex-shrink-0 px-4 py-2 text-xs font-medium text-center shadow-sm bg-slate-100 text-slate-500';
+    bar.textContent = '❓ Sin analizar';
+  }
+})();
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ── Clasificación de rol ──────────────────────────────────────────────────────
+function classifyRole(roleStr, speakerName) {
+  const r  = (roleStr     || '').toLowerCase();
+  const sp = (speakerName || '').toLowerCase();
+  if (r.includes('client'))                                                    return 'cliente';
+  if (r.includes('agente')||r.includes('soporte')||r.includes('agent'))        return 'agente';
+  if (r.includes('consul')||r.includes('otro')||r.includes('other')||r.includes('externo')) return 'consultor';
+  const clKey = (ticket.cliente         || '').toLowerCase().slice(0,6);
+  const agKey = (ticket.agente_asignado || '').toLowerCase().slice(0,6);
+  if (clKey && sp.includes(clKey)) return 'cliente';
+  if (agKey && sp.includes(agKey)) return 'agente';
+  return 'desconocido';
+}
+
+// ── Parser de conversación ────────────────────────────────────────────────────
+function parseConversation(text) {
+  if (!text || String(text).trim() === '' || text === 'None' || text === 'null') return [];
+  let str = String(text).trim();
+  const parts = [];
+
+  // Formato [NOMBRE - ROL]: mensaje
+  const bracketRe = /\[([^\]-]+?)\s*-\s*([^\]]+?)\]\s*:?\s*/g;
+  let bMatch, bLast = 0, bPrev = null;
+  while ((bMatch = bracketRe.exec(str)) !== null) {
+    if (bPrev) { bPrev.text = str.slice(bLast, bMatch.index).trim(); parts.push(bPrev); }
+    bPrev = { speaker: bMatch[1].trim(), role: classifyRole(bMatch[2], bMatch[1]), text: '' };
+    bLast = bMatch.index + bMatch[0].length;
+  }
+  if (bPrev) { bPrev.text = str.slice(bLast).trim(); parts.push(bPrev); }
+  if (parts.length > 0) return parts.filter(p => p.text.trim().length > 0);
+
+  // Formato NOMBRE: mensaje (por líneas)
+  const lines = str.split(/\r?\n/);
+  let curSp = null, curRole = 'desconocido', curLines = [];
+  for (const line of lines) {
+    const m = line.match(/^([^\n:]{2,50}):\s*(.*)/);
+    if (m) {
+      if (curSp !== null) parts.push({ speaker: curSp, role: curRole, text: curLines.join(' ').trim() });
+      curSp    = m[1].trim();
+      curRole  = classifyRole('', curSp);
+      curLines = [m[2].trim()];
+    } else if (curSp) {
+      curLines.push(line.trim());
+    } else if (line.trim()) {
+      parts.push({ speaker: '', role: 'desconocido', text: line.trim() });
+    }
+  }
+  if (curSp !== null) parts.push({ speaker: curSp, role: curRole, text: curLines.join(' ').trim() });
+  if (parts.length === 0) parts.push({ speaker: '', role: 'desconocido', text: str });
+  return parts.filter(p => p.text.trim().length > 0);
+}
+
+// ── Render chat ───────────────────────────────────────────────────────────────
+function bubbleEl(msg) {
+  const role    = msg.role || 'desconocido';
+  const isAg    = role === 'agente';
+  const isCons  = role === 'consultor';
+  const align   = isAg ? 'justify-end' : isCons ? 'justify-center' : 'justify-start';
+  const bubble  = isAg   ? 'bubble-agent'
+                : isCons ? 'bubble-consultant'
+                :           'bubble-client';
+  const nameCol = isAg   ? 'text-teal-700'
+                : isCons ? 'text-purple-700'
+                :           'text-blue-700';
+  const label    = isCons ? ` <span class="font-normal opacity-60">(Consultor)</span>` : '';
+  const horaStr  = msg.hora && msg.hora !== 'null' ? `<span class="ml-1 font-normal opacity-50">${esc(msg.hora)}</span>` : '';
+  return `
+    <div class="flex ${align}">
+      <div class="${bubble} max-w-xs sm:max-w-md lg:max-w-lg px-3 py-2 shadow-sm">
+        ${msg.speaker ? `<p class="text-xs font-semibold ${nameCol} mb-0.5">${esc(msg.speaker)}${label}${horaStr}</p>` : ''}
+        <p class="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">${esc(msg.text)}</p>
+      </div>
+    </div>`;
+}
+
+function renderChat(msgs) {
+  const container = document.getElementById('messages');
+  if (!msgs || msgs.length === 0) {
+    container.innerHTML = '<p class="text-center text-slate-500 text-sm py-8">Sin conversacion registrada.</p>';
+    return;
+  }
+  container.innerHTML = msgs.map(bubbleEl).join('');
+  const area = document.getElementById('chat-area');
+  area.scrollTop = area.scrollHeight;
+}
+
+// ── Inicio: Ollama divide y clasifica, fallback a parser local ────────────────
+(async function init() {
+  const container = document.getElementById('messages');
+  let msgs = [];
+
+  // 1. Usar mensajes ya procesados por Ollama durante el análisis (instante)
+  if (Array.isArray(ticket.mensajes) && ticket.mensajes.length > 0) {
+    msgs = ticket.mensajes.map(m => ({
+      speaker: m.speaker || '',
+      role:    classifyRole(m.role || '', m.speaker || ''),
+      hora:    m.hora   || null,
+      text:    m.text   || '',
+    }));
+    renderChat(msgs);
+    return;
+  }
+
+  // 2. Si no hay mensajes guardados → llamar a Ollama ahora (tickets viejos sin re-analizar)
+  container.innerHTML = `
+    <div class="flex flex-col items-center justify-center py-16 gap-3 text-slate-400">
+      <div class="w-8 h-8 border-2 border-teal-500 border-t-transparent rounded-full animate-spin"></div>
+      <p class="text-sm">Dividiendo conversacion con Ollama…</p>
+    </div>`;
+
+  const context = `Titulo: ${ticket.titulo}\nProducto: ${ticket.producto||''}\nCliente: ${ticket.cliente||''}\nAgente: ${ticket.agente_asignado||''}`;
+  try {
+    const res  = await fetch('/api/split-conversation', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ text: ticket.conversacion, context }),
+    });
+    const data = await res.json();
+    if (Array.isArray(data) && data.length > 0) {
+      msgs = data.map(m => ({
+        speaker: m.speaker || '', role: classifyRole(m.role||'', m.speaker||''),
+        hora: m.hora || null,     text: m.text || '',
+      }));
+    }
+  } catch {}
+
+  // 3. Fallback: parser local
+  if (msgs.length === 0) msgs = parseConversation(ticket.conversacion);
+
+  renderChat(msgs);
+})();
+</script>
+</body>
+</html>
